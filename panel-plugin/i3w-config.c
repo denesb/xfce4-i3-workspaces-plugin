@@ -53,10 +53,28 @@ config_dialog_closed(GtkWidget *dialog, int response, ConfigDialogClosedParam *p
 
 /* Function Implementations */
 
+static const GdkRGBA default_foreground = { .alpha = 1 };
+static const GdkRGBA default_alert = { .red = 1, .alpha = 1 };
+
+static const gchar default_css[] =
+    ".workspace { }\n"
+    ".workspace.visible { }\n"
+    ".workspace.focused { font-weight: bold; }\n"
+    ".workspace.urgent { color: red; }\n"
+    ".binding-mode { }\n";
+
 i3WorkspacesConfig *
 i3_workspaces_config_new()
 {
-    return g_new0(i3WorkspacesConfig, 1);
+    i3WorkspacesConfig *config = g_new0(i3WorkspacesConfig, 1);
+    config->normal_color = default_foreground;
+    config->focused_color = default_foreground;
+    config->visible_color = default_foreground;
+    config->urgent_color = default_alert;
+    config->mode_color = default_alert;
+    config->css = g_strdup(default_css);
+    config->output = g_strdup("");
+    return config;
 }
 
 void
@@ -65,6 +83,14 @@ i3_workspaces_config_free(i3WorkspacesConfig *config)
     g_free(config->css);
     g_free(config->output);
     g_free(config);
+}
+
+static void
+read_color(XfceRc *rc, const gchar *key, GdkRGBA *color, const GdkRGBA *fallback)
+{
+    const gchar *value = xfce_rc_read_entry(rc, key, NULL);
+    if (!value || !gdk_rgba_parse(color, value))
+        *color = *fallback;
 }
 
 gboolean
@@ -76,25 +102,16 @@ i3_workspaces_config_load(i3WorkspacesConfig *config, XfcePanelPlugin *plugin)
 
     XfceRc *rc = xfce_rc_simple_open(file, FALSE);
     g_free(file);
+    if (!rc)
+        return FALSE;
 
-    gdk_rgba_parse(&config->normal_color,
-                   xfce_rc_read_entry(rc, "normal_color", "#000000"));
-    gdk_rgba_parse(&config->focused_color,
-                   xfce_rc_read_entry(rc, "focused_color", "#000000"));
-    gdk_rgba_parse(&config->urgent_color,
-                   xfce_rc_read_entry(rc, "urgent_color", "#ff0000"));
-    gdk_rgba_parse(&config->mode_color,
-                   xfce_rc_read_entry(rc, "mode_color", "#ff0000"));
-    gdk_rgba_parse(&config->visible_color,
-                   xfce_rc_read_entry(rc, "visible_color", "#000000"));
+    read_color(rc, "normal_color", &config->normal_color, &default_foreground);
+    read_color(rc, "focused_color", &config->focused_color, &default_foreground);
+    read_color(rc, "urgent_color", &config->urgent_color, &default_alert);
+    read_color(rc, "mode_color", &config->mode_color, &default_alert);
+    read_color(rc, "visible_color", &config->visible_color, &default_foreground);
 
-    const gchar default_css[] =
-        ".workspace { }\n"
-        ".workspace.visible { }\n"
-        ".workspace.focused { font-weight: bold; }\n"
-        ".workspace.urgent { color: red; }\n"
-        ".binding-mode { }\n";
-
+    g_free(config->css);
     config->css = g_strdup(xfce_rc_read_entry(rc, "css", default_css));
     config->use_css = xfce_rc_read_bool_entry(rc, "use_css", FALSE);
 
@@ -102,6 +119,7 @@ i3_workspaces_config_load(i3WorkspacesConfig *config, XfcePanelPlugin *plugin)
             "strip_workspace_numbers", FALSE);
     config->auto_detect_outputs = xfce_rc_read_bool_entry(rc,
             "auto_detect_outputs", FALSE);
+    g_free(config->output);
     config->output = g_strdup(xfce_rc_read_entry(rc, "output", ""));
 
     xfce_rc_close(rc);

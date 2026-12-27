@@ -94,8 +94,11 @@ on_ipc_shutdown(gpointer i3_w);
 static void
 reconnect_i3wm_timer(i3WorkspacesPlugin *i3_workspaces);
 
+static gboolean
+update_output_filter(i3WorkspacesPlugin *i3_workspaces);
+
 static void
-handle_change_output(i3WorkspacesPlugin* i3_workspaces);
+refresh_auto_output(i3WorkspacesPlugin *i3_workspaces);
 
 /* register the plugin */
 XFCE_PANEL_PLUGIN_REGISTER(construct);
@@ -216,6 +219,8 @@ construct_workspaces(XfcePanelPlugin *plugin)
     /* create some panel widgets */
     i3_workspaces->ebox = gtk_event_box_new();
     gtk_widget_show(i3_workspaces->ebox);
+    g_signal_connect_swapped(i3_workspaces->ebox, "map",
+            G_CALLBACK(refresh_auto_output), i3_workspaces);
 
     /* listen for scroll events */
     gtk_widget_add_events(i3_workspaces->ebox, GDK_SCROLL_MASK);
@@ -274,9 +279,6 @@ construct(XfcePanelPlugin *plugin)
 
     /* show the configure menu item */
     xfce_panel_plugin_menu_show_configure(plugin);
-
-    /* Auto-detect output configuration */
-    handle_change_output(i3_workspaces);
 }
 
 /**
@@ -384,9 +386,8 @@ config_changed(gpointer cb_data)
     i3WorkspacesPlugin *i3_workspaces = (i3WorkspacesPlugin *) cb_data;
 
     init_css(i3_workspaces);
-    handle_change_output(i3_workspaces);
-    remove_workspaces(i3_workspaces);
-    add_workspaces(i3_workspaces);
+    update_output_filter(i3_workspaces);
+    on_workspace_changed(i3_workspaces);
 }
 
 /**
@@ -398,7 +399,9 @@ config_changed(gpointer cb_data)
 static void
 add_workspaces(i3WorkspacesPlugin *i3_workspaces)
 {
-    g_assert(i3_workspaces->i3wm);
+    if (!i3_workspaces->i3wm)
+        return;
+
     GSList *wlist = i3wm_get_workspaces(i3_workspaces->i3wm);
 
     GSList *witem;
@@ -484,34 +487,38 @@ on_mode_changed(gchar *mode, gpointer data)
 }
 
 /**
- * handle_change_output:
+ * update_output_filter:
  * @i3_workspaces: the workspaces plugin
  *
- * Recomputes the panel's output based on XRandR's current data.
- * Does not run if auto_detect_outputs is set to false.
+ * Recomputes the panel's output filter once the widget and i3 are ready.
+ * Returns: whether the output filter was recomputed
  */
-static void
-handle_change_output (i3WorkspacesPlugin* i3_workspaces)
+static gboolean
+update_output_filter(i3WorkspacesPlugin *i3_workspaces)
 {
+    if (!i3_workspaces->config->auto_detect_outputs || !i3_workspaces->i3wm)
+        return FALSE;
 
-    if(!i3_workspaces->config->auto_detect_outputs) return;
+    GdkWindow *window = gtk_widget_get_window(i3_workspaces->ebox);
+    if (!window)
+        return FALSE;
 
-    // Re-query X Server for monitor information, since it may have changed
-    i3_workspaces_outputs_t outputs = get_outputs();
-
-    // Get the plugin's widget window and its location in root window (i.e: screen) coordinates
     int x, y;
-    GdkWindow* window = gtk_widget_get_window(i3_workspaces->ebox);
     gdk_window_get_root_origin(window, &x, &y);
 
-    // Get the monitor name for the window location and set the config value
-    char* output_name = get_monitor_name_at(outputs, x, y);
-
-    i3_workspaces->config->output = output_name;
-    remove_workspaces(i3_workspaces);
-    add_workspaces(i3_workspaces);
-
+    i3_workspaces_outputs_t outputs = get_outputs();
+    const gchar *output_name = get_monitor_name_at(outputs, x, y);
+    g_free(i3_workspaces->config->output);
+    i3_workspaces->config->output = g_strdup(output_name ? output_name : "");
     free_outputs(outputs);
+    return TRUE;
+}
+
+static void
+refresh_auto_output(i3WorkspacesPlugin *i3_workspaces)
+{
+    if (update_output_filter(i3_workspaces))
+        on_workspace_changed(i3_workspaces);
 }
 
 /**
@@ -524,8 +531,7 @@ handle_change_output (i3WorkspacesPlugin* i3_workspaces)
 static void
 on_output_changed(gchar *mode, gpointer data)
 {
-    i3WorkspacesPlugin *i3_workspaces = (i3WorkspacesPlugin *) data;
-    handle_change_output(i3_workspaces);
+    refresh_auto_output(data);
 }
 
 
@@ -727,6 +733,7 @@ reconnect_i3wm_callback(gpointer data)
     // connected, doing the init things; todo: is memory barrier needed?
     //   don't know whether the timer is sync or not
     connect_callbacks(i3_workspaces);
+    update_output_filter(i3_workspaces);
     add_workspaces(i3_workspaces);
 
     i3_workspaces->timeout = 0;

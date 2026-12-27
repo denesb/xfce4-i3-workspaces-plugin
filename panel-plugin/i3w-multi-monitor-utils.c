@@ -47,15 +47,19 @@ is_connected (Connection c) {
  */
 i3_workspaces_outputs_t
 get_outputs() {
-    // Get Xlib information
-    Display* dpy = XOpenDisplay (NULL); 
-	int screen = DefaultScreen (dpy);
-    Window root = RootWindow (dpy, screen);
-	XRRScreenResources* res = XRRGetScreenResourcesCurrent (dpy, root);
+    i3_workspaces_outputs_t outputs = {0};
+    Display *dpy = XOpenDisplay(NULL);
+    if (!dpy)
+        return outputs;
+
+    XRRScreenResources *res = XRRGetScreenResourcesCurrent(dpy, DefaultRootWindow(dpy));
+    if (!res) {
+        XCloseDisplay(dpy);
+        return outputs;
+    }
     int num_outputs = res->noutput;
 
     // Allocate output
-    i3_workspaces_outputs_t outputs;
     outputs.outputs = malloc(sizeof(i3_workspaces_output_t)*num_outputs);
 
     // NOTE: We will only store connected outputs, even though we allocated space
@@ -65,9 +69,10 @@ get_outputs() {
     int o;
     for (o = 0; o < num_outputs; ++o) {
         XRROutputInfo *output_info = XRRGetOutputInfo(dpy, res, res->outputs[o]);
-        int connected = is_connected(output_info->connection);
+        if (!output_info)
+            continue;
 
-        if (connected) {
+        if (is_connected(output_info->connection)) {
             XRRCrtcInfo* info = find_crtc(dpy, res, output_info->crtc);
             if (info) {
                 i3_workspaces_output_t* output = &outputs.outputs[num_connected_outputs];
@@ -80,11 +85,15 @@ get_outputs() {
                 output->x = info->x;
                 output->y = info->y;
 
+                XRRFreeCrtcInfo(info);
                 num_connected_outputs++;
             }
         }
+        XRRFreeOutputInfo(output_info);
     }
 
+    XRRFreeScreenResources(res);
+    XCloseDisplay(dpy);
     outputs.num_outputs = num_connected_outputs;
     return outputs;
 
@@ -99,7 +108,9 @@ get_outputs() {
  */
 void
 free_outputs(i3_workspaces_outputs_t outputs) {
-  free(outputs.outputs);
+    for (int i = 0; i < outputs.num_outputs; ++i)
+        free(outputs.outputs[i].name);
+    free(outputs.outputs);
 }
 
 /**
